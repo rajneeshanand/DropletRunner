@@ -212,7 +212,6 @@ echo ""
 echo "Next steps:"
 echo "  1. Copy the three ROS2 packages to ~/droplet_runner_ws/src/"
 
-
 echo "  2. Build the workspace:"
 
 echo "       cd ~/droplet_runner_ws"
