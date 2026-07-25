@@ -38,7 +38,6 @@ echo "[Step 2] loading modules..."
 module load miniconda3/24.7.1
 module load cuda/12.6.2 2>/dev/null || true
 
-
 # Step 3: create conda environment
 
 echo ""
