@@ -209,6 +209,7 @@ ros2 --version 2>/dev/null || echo "not available in this shell (source setup.ba
 echo ""
 echo "Setup complete!"
 echo ""
+
 echo "Next steps:"
 echo "  1. Copy the three ROS2 packages to ~/droplet_runner_ws/src/"
 
