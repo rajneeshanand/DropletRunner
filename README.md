@@ -833,4 +833,11 @@ If a trained policy behaves erratically, the replay buffer may contain episodes 
 
 ---
 
+
+-----
+
+## License
+
+This project is licensed under the MIT License, see the [LICENSE](LICENSE) file for details.
+
 *DropletRunner -- Rajneesh Anand from Kothare Research Group, Lehigh University* 
