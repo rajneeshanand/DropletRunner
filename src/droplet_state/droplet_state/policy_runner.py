@@ -2,7 +2,6 @@
 
 #Policy runner for DropletRunner and DreamerV3 to evaluate the learned policy on real hardware.
 
-
 import os
 os.environ['JAX_PLATFORMS'] = 'cpu'
 os.environ['CUDA_VISIBLE_DEVICES'] = ''
@@ -11,6 +10,7 @@ import sys
 import warnings
 warnings.filterwarnings('ignore')
 
+# Add DreamerV3 to path
 dreamer_path = os.path.expanduser('~/cyberrunner/dreamerv3')
 sys.path.insert(0, dreamer_path)
 sys.path.insert(0, os.path.join(dreamer_path, 'dreamerv3'))
@@ -37,6 +37,7 @@ class PolicyRunner(Node):
 
         self.bridge = CvBridge()
 
+        # ── Load path tracker ──────────────────────────────────
         from droplet_state.path_tracker import PathTracker
         possible_paths = [
             os.path.join(os.path.dirname(__file__), '..', 'config', 'path_waypoints_mm.json'),
@@ -49,9 +50,11 @@ class PolicyRunner(Node):
                 break
         self.path_tracker = PathTracker(waypoints_file)
 
+        # ── Load DreamerV3 agent ───────────────────────────────
         policy_dir = os.path.expanduser('~/droplet_runner_ws/policy')
         self.get_logger().info('Loading DreamerV3 agent...')
 
+        # Define spaces (must match training)
         obs_space = {
             'image': embodied.Space(np.uint8, (64, 64, 3)),
             'vector': embodied.Space(np.float32, (14,)),
@@ -103,41 +106,64 @@ class PolicyRunner(Node):
 
         self.get_logger().info(f'Checkpoint loaded from {checkpoint_path}')
 
+        # Agent state for recurrent inference
         self.agent_state = None
 
+        # ── Current state from estimator ───────────────────────
         self.current_frame = None
         self.current_state = None
         self.state_stamp = None
 
+        # ── Episode management ─────────────────────────────────
         self.in_episode = False
         self.episode_steps = 0
-        self.max_episode_steps = 600
+        self.max_episode_steps = 1500
         self.control_hz = 20.0
 
+        # ── Action scaling ─────────────────────────────────────
         self.action_scale = 150.0
 
+        # ── Action logging for analysis ────────────────────────
         self.action_log_file = None
 
+
+        # ── Episode saving (.npz) ─────────────────────────────
+        self.episode_dir = os.path.expanduser('~/droplet_runner_ws/episodes_eval')
+        os.makedirs(self.episode_dir, exist_ok=True)
+        self.episode_count = len([
+            f for f in os.listdir(self.episode_dir) if f.endswith('.npz')])
+        self.ep_images = []
+        self.ep_vectors = []
+        self.ep_actions = []
+        self.ep_rewards = []
+        self.ep_is_first = []
+        self.ep_is_terminal = []
+
+
+        # ── Board ROI for patch extraction ─────────────────────
         self.roi_x1, self.roi_y1 = 338, 126
         self.roi_x2, self.roi_y2 = 908, 648
         self.board_w_mm = 266.0
         self.board_h_mm = 241.0
 
+        # ── Subscribers ────────────────────────────────────────
         self.image_sub = self.create_subscription(
             Image, '/image_raw', self.image_callback, 10)
         self.state_sub = self.create_subscription(
             Float32MultiArray, '/droplet_state',
             self.state_callback, 10)
 
+        # ── Publisher for motor commands ───────────────────────
         self.motor_pub = self.create_publisher(
             Float32MultiArray, '/motor_commands', 10)
 
+        # ── Control timer at 20 Hz ─────────────────────────────
         self.control_timer = self.create_timer(
             1.0 / self.control_hz, self.control_step)
 
         self.get_logger().info('Policy runner ready. Press ENTER to start episode.')
 
-
+        # ── Keyboard input thread ──────────────────────────────
         import threading
         self.input_thread = threading.Thread(
             target=self._wait_for_input, daemon=True)
@@ -162,6 +188,8 @@ class PolicyRunner(Node):
 
         x_mm, y_mm, alpha, beta, detected = self.current_state
 
+        t0 = time.time()
+
         patch = self._extract_patch_from_mm(x_mm, y_mm, detected)
 
         if detected > 0.5:
@@ -173,6 +201,8 @@ class PolicyRunner(Node):
         obs_vector = np.array([
             x_mm, y_mm, alpha, beta, *lookahead
         ], dtype=np.float32)
+
+        t1 = time.time()
 
         obs = {
             'image': patch[None],
@@ -186,12 +216,25 @@ class PolicyRunner(Node):
         act, self.agent_state = self.agent.policy(
             obs, self.agent_state, mode='eval')
 
+        t2 = time.time()
+
         action_normalized = np.array(act['action'][0])
         action_current = np.clip(
             action_normalized * self.action_scale,
             -self.action_scale, self.action_scale)
 
         self._send_action(action_current)
+
+        t3 = time.time()
+
+        # ── Store transition for .npz ──────────────────────────
+        self.ep_images.append(patch)
+        self.ep_vectors.append(obs_vector)
+        self.ep_actions.append(action_current.copy())
+        self.ep_rewards.append(float(track_result['reward']))
+        self.ep_is_first.append(self.episode_steps == 0)
+        self.ep_is_terminal.append(track_result['done'])
+
 
         # Log every step for frequency analysis
         if self.action_log_file is not None:
@@ -208,6 +251,12 @@ class PolicyRunner(Node):
                 f'Step {self.episode_steps}: pos=({x_mm:.1f},{y_mm:.1f})mm '
                 f'action=({action_normalized[0]:.2f},{action_normalized[1]:.2f}) '
                 f'progress={track_result["progress"]:.1f}mm')
+
+            self.get_logger().info(
+                f'LATENCY: obs={(t1-t0)*1000:.1f}ms | '
+                f'policy={(t2-t1)*1000:.1f}ms | '
+                f'motor={(t3-t2)*1000:.1f}ms | '
+                f'total={(t3-t0)*1000:.1f}ms')
 
         done = track_result['done']
         if done or self.episode_steps >= self.max_episode_steps:
@@ -250,6 +299,27 @@ class PolicyRunner(Node):
         self.episode_steps = 0
         self.path_tracker.reset()
 
+        # ── Save .npz episode ──────────────────────────────────
+        if len(self.ep_images) > 0:
+            filename = f'episode_{self.episode_count:04d}.npz'
+            filepath = os.path.join(self.episode_dir, filename)
+            np.savez_compressed(filepath,
+                image=np.array(self.ep_images, dtype=np.uint8),
+                vector=np.array(self.ep_vectors, dtype=np.float32),
+                action=np.array(self.ep_actions, dtype=np.float32),
+                reward=np.array(self.ep_rewards, dtype=np.float32),
+                is_first=np.array(self.ep_is_first, dtype=bool),
+                is_terminal=np.array(self.ep_is_terminal, dtype=bool),
+            )
+            print(f'Saved {filename}: {len(self.ep_images)} steps')
+            self.episode_count += 1
+        self.ep_images = []
+        self.ep_vectors = []
+        self.ep_actions = []
+        self.ep_rewards = []
+        self.ep_is_first = []
+        self.ep_is_terminal = []
+
         if self.action_log_file is not None:
             self.action_log_file.close()
             self.action_log_file = None
@@ -264,6 +334,13 @@ class PolicyRunner(Node):
                 self.agent_state = None
                 self.episode_steps = 0
                 self.path_tracker.reset()
+
+                self.ep_images = []
+                self.ep_vectors = []
+                self.ep_actions = []
+                self.ep_rewards = []
+                self.ep_is_first = []
+                self.ep_is_terminal = []
 
                 # Open log file for this episode
                 import datetime
@@ -294,3 +371,4 @@ def main(args=None):
 
 if __name__ == '__main__':
     main()
+
