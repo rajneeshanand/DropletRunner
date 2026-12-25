@@ -840,4 +840,20 @@ If a trained policy behaves erratically, the replay buffer may contain episodes 
 
 This project is licensed under the MIT License, see the [LICENSE](LICENSE) file for details.
 
+## Citation
+
+If you use this repository, please cite our paper:
+
+R. Anand and M. V. Kothare, "Autonomous Droplet Navigation via Model-Based Reinforcement Learning," arXiv:2609.16369 (2026). https://arxiv.org/abs/2609.16369
+
+```bibtex
+@article{anand2026droplet,
+  title   = {Autonomous Droplet Navigation via Model-Based Reinforcement Learning},
+  author  = {Anand, Rajneesh and Kothare, Mayuresh V.},
+  journal = {arXiv preprint arXiv:2609.16369},
+  year    = {2026},
+  url     = {https://arxiv.org/abs/2609.16369}
+}
+```
+
 *DropletRunner -- Rajneesh Anand from Kothare Research Group, Lehigh University* 
